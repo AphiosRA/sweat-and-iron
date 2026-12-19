@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const APP_NAME = 'Sweat & Iron Pump Gym';
 // Two people share the app. The ids are neutral on purpose: the real names are typed in on the phone
 // ("Edit names" on the first screen) and stored only there, never in this code.
@@ -301,6 +301,15 @@ function lastTime(name) {
   return best;
 }
 
+// "Last time" cards: the exercise you're logging right now comes first, then the rest of the
+// workout in the order you did it. An exercise added twice is shown once.
+function lastTimeOrder(a) {
+  const cur = a.exercises.find((e) => e.id === a.open);
+  const seen = new Set();
+  return (cur ? [cur, ...a.exercises.filter((e) => e !== cur)] : a.exercises)
+    .filter((e) => !seen.has(e.name) && seen.add(e.name));
+}
+
 // ---- Smart ordering: what you did most in the last 7 days goes first ----
 // Ranking: times used in the last 7 days (rolling), then most recently used, then the default order.
 function usageStats(pick) {
@@ -549,11 +558,14 @@ const VIEWS = {
         <button class="btn ghost" data-action="go" data-to="home">Back to home</button>
         <button class="btn ghost danger-outline" data-action="discard">Discard workout</button>
       </div>
-      ${a.exercises.length ? `<h2>Last time</h2>${a.exercises.map((ex) => {
+      ${a.exercises.length ? `<h2>Last time</h2>${lastTimeOrder(a).map((ex) => {
+        const now = ex.id === a.open;
+        const tag = now ? '<span class="now-tag">Now logging</span>' : '';
+        const cls = `card detail-ex${now ? ' now' : ''}`;
         const last = lastTime(ex.name);
-        if (!last) return `<div class="card detail-ex"><h3>${esc(ex.name)}</h3><div class="muted small">First time. Nothing logged before.</div></div>`;
+        if (!last) return `<div class="${cls}"><h3>${esc(ex.name)}${tag}</h3><div class="muted small">First time. Nothing logged before.</div></div>`;
         const l = setLabels(last.ex.sets);
-        return `<div class="card detail-ex"><h3>${esc(ex.name)}</h3><div class="muted small">Last time: ${esc(fmtDate(dayOf(last.session)))}</div>
+        return `<div class="${cls}"><h3>${esc(ex.name)}${tag}</h3><div class="muted small">Last time: ${esc(fmtDate(dayOf(last.session)))}</div>
           <ol class="sets">${last.ex.sets.map((set, i) => `<li>${setBadge(l[i])}<span class="set-v">${setText(set)}</span></li>`).join('')}</ol></div>`;
       }).join('')}` : ''}`;
   },
@@ -984,6 +996,36 @@ $app.addEventListener('keydown', (e) => {
     e.preventDefault();
     ACTIONS.addSet({ id: e.target.id.slice(5) });
   }
+});
+
+// When the iPhone keyboard opens for the kg/reps boxes, iOS scrolls the page on its own and pushes
+// the exercise (name, sets so far) up under the top bar. Once the keyboard is up, put the card back
+// just under the top bar, or the input row if the whole card doesn't fit above the keyboard.
+let keyboardFix = null, keyboardWait = null;
+$app.addEventListener('focusin', (e) => {
+  const id = e.target.id || '';
+  if (!id.startsWith('kg-') && !id.startsWith('reps-')) return;
+  const input = e.target, vv = window.visualViewport;
+  const place = () => {
+    vv?.removeEventListener('resize', wait);
+    if (document.activeElement !== input) return;
+    const card = input.closest('.ex'), row = input.closest('.set-input');
+    if (!card || !row) return;
+    const bar = document.querySelector('.top')?.offsetHeight || 0;
+    const visible = (vv ? vv.height : window.innerHeight) - bar - 16;
+    const rowBottom = row.getBoundingClientRect().top - card.getBoundingClientRect().top + input.offsetHeight + 24;
+    const target = rowBottom <= visible ? card : row;
+    const top = target.getBoundingClientRect().top + window.scrollY - (vv ? vv.offsetTop : 0) - bar - 8;
+    if (Math.abs(top - window.scrollY) > 4) window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
+  // The keyboard sliding in fires a run of visual-viewport resizes: act once they stop.
+  // If it was already open (moving from kg to reps) none come, so act after a short wait.
+  function wait() { clearTimeout(keyboardFix); keyboardFix = setTimeout(place, 150); }
+  clearTimeout(keyboardFix);
+  if (keyboardWait) vv?.removeEventListener('resize', keyboardWait);
+  keyboardWait = wait;
+  vv?.addEventListener('resize', wait);
+  keyboardFix = setTimeout(place, 500);
 });
 
 $app.addEventListener('change', async (e) => {
